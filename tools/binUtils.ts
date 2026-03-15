@@ -5,6 +5,7 @@ export const i16 = 'i16';
 export const u32 = 'u32';
 export const i32 = 'i32';
 
+type TYPE_SIZE = keyof typeof TYPE_SIZE;
 const TYPE_SIZE = {
     u8: 1,
     i8: 1,
@@ -17,7 +18,7 @@ const TYPE_SIZE = {
 type ByteSize = keyof typeof TYPE_SIZE;
 type Struct = Record<string, ByteSize>
 
-export function sizeOf(input: Struct | keyof typeof TYPE_SIZE) {
+export function sizeOf(input: Struct | TYPE_SIZE) {
     if (typeof input === 'string') {
         return TYPE_SIZE[input];
     }

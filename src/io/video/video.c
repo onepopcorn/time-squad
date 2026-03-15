@@ -23,31 +23,33 @@ static VideoContext* ctx;
 static Map* current_map;
 
 int video_init(Arena* arena) {
-    Camera* cam = (Camera*)arena_alloc_align(arena, sizeof(Camera), A_ALIGN_8);
+    Camera* cam = (Camera*)arena_alloc_align(arena, sizeof(Camera), A_ALIGN_4);
     if (!cam) return 1;
 
     *cam = (Camera){
         .x = 0,         // camera x position in map coordinates. Used to know next map column to draw
         .y = 0,         // camera y position in map coordinates. Uused to know next map row to draw
-        .scroll_x = 0,  // x position of camera buffer in pixels
-        .scroll_y = 0,  // y position of camera buffer in pixels
+        .scroll_x = 0,  // x position of camera circular buffer in pixels
+        .scroll_y = 0,  // y position of camera circular buffer in pixels
         .vel_x = 1,
         .vel_y = 1,
         .width = SCREEN_W + TILE_SIZE,                        // Add 1 extra column for scrolling (336px)
         .height = ROUND_UP(SCREEN_H, TILE_SIZE) + TILE_SIZE,  // Round up to a full tile and add 1 extra row (224px)
+        // .width = SCREEN_W,                        // Add 1 extra column for scrolling (336px)
+        // .height = ROUND_UP(SCREEN_H, TILE_SIZE),  // Round up to a full tile and add 1 extra row (224px)
     };
 
-    ctx = (VideoContext*)arena_alloc_align(arena, sizeof(VideoContext), A_ALIGN_8);
+    ctx = (VideoContext*)arena_alloc_align(arena, sizeof(VideoContext), A_ALIGN_4);
     if (!ctx) return 1;
 
     ctx->camera = cam;
     ctx->width = SCREEN_W;   // viewport width (a.k.a. screen width)
     ctx->height = SCREEN_H;  // viewport height (a.k.a. screen height)
 
-    back_buffer = (uint8_t*)arena_alloc_align(arena, cam->width * cam->height, A_ALIGN_8);
+    back_buffer = (uint8_t*)arena_alloc_align(arena, cam->width * cam->height, A_ALIGN_4);
     if (!back_buffer) return 1;
 
-    screen_buffer = (uint8_t*)arena_alloc_align(arena, ctx->width * ctx->height, A_ALIGN_8);
+    screen_buffer = (uint8_t*)arena_alloc_align(arena, ctx->width * ctx->height, A_ALIGN_4);
     if (!screen_buffer) return 1;
 
     video_set_mode(VIDEO_MODE_13h);
@@ -146,20 +148,6 @@ void video_camera_render() {
 
     int len = src_w - scroll_x;
 
-    // for (int y = 0; y < dst_h; y++) {
-    //     int src_y = y + scroll_y;
-    //     if (src_y >= src_h)
-    //         src_y -= src_h;
-
-    //     uint8_t* src_row = back_buffer + src_y * src_w;
-    //     uint8_t* src = src_row + scroll_x;
-    //     uint8_t* dst = screen_buffer + y * dst_w;
-
-    //     memcpy(dst, src, len);
-    //     // Copy rest of camera buffer if needed (wrap around)
-    //     if (len < dst_w) memcpy(dst + len, src_row, dst_w - len);
-    // }
-
     // Optimized in theory
     if (len > dst_w) {
         for (int y = 0; y < dst_h; y++) {
@@ -211,7 +199,20 @@ inline void video_camera_update() {
     int cam_y = camera->y + vel_y;
     int cam_scroll_x = camera->scroll_x + vel_x;
     int cam_scroll_y = camera->scroll_y + vel_y;
-    // WRAP SCROLL VALUES FIRST (before any drawing)
+    int max_x = current_map->width * TILE_SIZE - SCREEN_W;
+    int max_y = current_map->height * TILE_SIZE - SCREEN_H;
+
+    // Boundary bounce (debugging)
+    if (cam_x <= 0 || cam_x >= max_x) camera->vel_x *= -1;
+    if (cam_y <= 0 || cam_y >= max_y) camera->vel_y *= -1;
+
+    // Clamp camera position BEFORE scroll wrapping (fixes diagonal movement glitches)
+    if (cam_x < 0) cam_x = 0;
+    if (cam_x > max_x) cam_x = max_x;
+    if (cam_y < 0) cam_y = 0;
+    if (cam_y > max_y) cam_y = max_y;
+
+    // WRAP SCROLL VALUES (for circular buffer)
     if (cam_scroll_x < 0)
         cam_scroll_x += cam_w;
     else if (cam_scroll_x >= cam_w)
@@ -221,17 +222,18 @@ inline void video_camera_update() {
         cam_scroll_y += cam_h;
     else if (cam_scroll_y >= cam_h)
         cam_scroll_y -= cam_h;
-    int max_x = current_map->width * TILE_SIZE - SCREEN_W;
-    int max_y = current_map->height * TILE_SIZE - SCREEN_H;
+
     // Check map x boundaries and draw column if needed
-    if (cam_x > 0 && cam_x < max_x) {
+    if (cam_x > 0 && cam_x <= max_x && cam_x <= max_x) {
         if (cam_x % TILE_SIZE == 0) {
             if (vel_x > 0) {
+                // Scrolling >
                 int map_col = cam_x / TILE_SIZE + SCREEN_W / TILE_SIZE;
                 int map_row = cam_y / TILE_SIZE;
                 int x = (cam_scroll_x + SCREEN_W) % cam_w;
                 video_draw_map_col(map_col, map_row, x, cam_scroll_y);
             } else if (vel_x < 0) {
+                // Scrolling <
                 int map_col = cam_x / TILE_SIZE - 1;
                 int map_row = cam_y / TILE_SIZE;
                 int x = (cam_scroll_x - TILE_SIZE + cam_w) % cam_w;
@@ -239,15 +241,18 @@ inline void video_camera_update() {
             }
         }
     }
+
     // Check map y boundaries and draw row if needed
-    if (cam_y > 0 && cam_y < max_y) {
+    if (cam_y > 0 && cam_y <= cam_h && cam_y <= max_y) {
         if (cam_y % TILE_SIZE == 0) {
             if (vel_y > 0) {
+                // Scrolling v
                 int map_row = cam_y / TILE_SIZE + SCREEN_H / TILE_SIZE;
                 int map_col = cam_x / TILE_SIZE;
                 int y = (cam_scroll_y + SCREEN_H) % cam_h;
                 video_draw_map_row(map_row, map_col, y, cam_scroll_x);
             } else if (vel_y < 0) {
+                // Srolling ^
                 int map_row = cam_y / TILE_SIZE - 1;
                 int map_col = cam_x / TILE_SIZE;
                 int y = (cam_scroll_y - TILE_SIZE + cam_h) % cam_h;
@@ -255,14 +260,6 @@ inline void video_camera_update() {
             }
         }
     }
-    // Boundary bounce (debugging)
-    if (cam_x <= 0 || cam_x >= max_x) camera->vel_x *= -1;
-    if (cam_y <= 0 || cam_y >= max_y) camera->vel_y *= -1;
-    // Clamp camera position
-    if (cam_x < 0) cam_x = 0;
-    if (cam_x > max_x) cam_x = max_x;
-    if (cam_y < 0) cam_y = 0;
-    if (cam_y > max_y) cam_y = max_y;
 
     camera->x = cam_x;
     camera->y = cam_y;
@@ -292,8 +289,14 @@ void video_draw_map_col(int col, int row, int x, int scroll_y) {
 
     const uint8_t* src = current_map->tiles + col + (row * map_w);
 
+    // scroll_y may be sub-tile aligned (cam_y % TILE_SIZE != 0).
+    // Align the start y to the tile boundary that contains scroll_y so tiles
+    // are placed at the correct pixel position in the buffer.
+    int sub_y = scroll_y % TILE_SIZE;
+    int tile_start_y = (scroll_y - sub_y + height) % height;
+
     for (int i = 0; i < num_rows; i++) {
-        int y = (scroll_y + i * TILE_SIZE) % height;
+        int y = (tile_start_y + i * TILE_SIZE) % height;
         video_draw_tile(x, y, *src);
         src += map_w;
     }
@@ -315,15 +318,16 @@ void video_draw_map_row(int row, int col, int y, int scroll_x) {
 
     // Only draw tiles that exist in the map
     int num_cols = width / TILE_SIZE;
-    if (col + num_cols > map_w) {
-        num_cols = map_w - col;  // Clamp to map bounds
-    }
-    if (num_cols <= 0) return;  // Nothing to draw
-
     const uint8_t* src = current_map->tiles + (map_w * row) + col;
 
+    // scroll_x may be sub-tile aligned (cam_x % TILE_SIZE != 0).
+    // Align the start x to the tile boundary that contains scroll_x so tiles
+    // are placed at the correct pixel position in the buffer.
+    int sub_x = scroll_x % TILE_SIZE;
+    int tile_start_x = (scroll_x - sub_x + width) % width;
+
     for (int i = 0; i < num_cols; i++) {
-        int x = (scroll_x + i * TILE_SIZE) % width;
+        int x = (tile_start_x + i * TILE_SIZE) % width;
         video_draw_tile(x, y, *src++);
     }
 }
@@ -340,12 +344,18 @@ void video_draw_map(Map* map) {
     Camera* cam = ctx->camera;
     int w = map->width;
     int h = map->height;
-    const uint8_t* tiles = map->tiles;
+
     int const cols = cam->width / TILE_SIZE;
     int const rows = cam->height / TILE_SIZE;
+
+    const uint8_t* tiles = map->tiles;
+
+    int init_col = cam->x / TILE_SIZE;
+    int init_row = cam->y / TILE_SIZE;
+
     for (int y = 0; y < rows && y < h; y++) {
         for (int x = 0; x < cols && x < w; x++) {
-            video_draw_tile(x * TILE_SIZE, y * TILE_SIZE, tiles[y * w + x]);
+            video_draw_tile(x * TILE_SIZE, y * TILE_SIZE, tiles[(y * w + x) + (init_col + init_row * w)]);
         }
     }
 }

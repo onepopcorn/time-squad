@@ -42,7 +42,7 @@ int main() {
         return 1;
     }
 
-    Arena global_arena = arena_create(256000);  // TODO: Review this number here. This one is arbitrary
+    Arena global_arena = arena_create(MiB(4));  // Reserve 2 GiB of memory TODO: try to make it tighter
 
     // video_set_mode(VIDEO_MODE_13h);  // Reset screen
 

@@ -70,7 +70,7 @@ void* arena_alloc_align(Arena* arena, unsigned int size, ArenaAlign align) {
     unsigned int mask = align - 1;
     unsigned int offset = (arena->used + mask) & ~mask;
 
-    if (offset + size > arena->size)
+    if (offset > arena->size - size)
         return NULL;  // out of memory
 
     void* ptr = arena->base + offset;

@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include "core/types.h"
 
+#define KiB(x) (x * (1ULL << 10))
+#define MiB(x) (x * (1ULL << 20))
+#define GiB(x) (x * (1ULL << 30))
+
 struct Arena {
     uint8_t* base;      // pointer to memory block
     unsigned int size;  // total size
